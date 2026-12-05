@@ -47,8 +47,12 @@ jobs:
 
       - name: Static checks
         run: |
+          uv pip install --python media/.venv/bin/python vulture
           media/.venv/bin/python -m ruff check .
           media/.venv/bin/python -m ruff format --check .
+          # Dead-code gate: blocking in CI (full mode); whitelist.py carries the
+          # documented false positives.
+          media/.venv/bin/python -m vulture --exclude "*venv*,*build*,*dist*,*node_modules*" . whitelist.py
 
       - name: Cache APT package archives
         uses: actions/cache@v4

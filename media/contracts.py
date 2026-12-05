@@ -1,5 +1,21 @@
 """The delegated transcription contract: one stable CLI, parsed honestly.
 
+Purpose:
+    The seam between the server and the external transcription CLI: resolve
+    the binary, self-check it, build argv the pipeline's own parser accepts,
+    and read the four artifacts back.
+
+Data & Logic Flow:
+    ``$MEDIA_TRANSCRIBE_BIN`` -> ``resolve_transcribe_bin`` -> ``self_check``
+    (``DependencyStatus``) -> ``build_argv`` (contract-exact flags) ->
+    ``run_transcript`` via ``run_child`` -> artifacts under ``<out>/<stem>/``.
+
+Key Components:
+    - ``resolve_transcribe_bin`` / ``self_check``
+    - ``build_argv`` / ``run_transcript``
+    - ``ContractError`` naming the variable, path, and expected layout
+
+
 The server does not implement transcription. It shells out to
 `$MEDIA_TRANSCRIBE_BIN` (default `<repo>/transcribe/transcribe.sh`), a wrapper
 whose flags, layout, and JSON shape are fixed by the design document. This

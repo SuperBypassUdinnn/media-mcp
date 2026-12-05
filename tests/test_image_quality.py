@@ -45,13 +45,6 @@ def _write_blurred_png(path: Path, width: int, height: int) -> None:
     cv2.imwrite(str(path), img)
 
 
-def _tier_of(result: str) -> str:
-    for line in result.splitlines():
-        if line.startswith("Quality tier:"):
-            return line.split(":", 1)[1].strip()
-    raise AssertionError(f"no Quality tier line in:\n{result}")
-
-
 def test_image_stats_keys_and_ranges(tmp_path):
     path = tmp_path / "sharp.png"
     _write_png(path, 400, 300, (10, 200, 50))
@@ -107,13 +100,6 @@ def _write_noisy_png(path: Path, width: int, height: int) -> None:
     gray = rng.uniform(70, 190, size=(height, width)).astype(np.uint8)
     img = np.stack([gray, gray, gray], axis=-1)
     cv2.imwrite(str(path), img)
-
-
-def _tier_of(result: str) -> str:
-    for line in result.splitlines():
-        if line.startswith("Quality tier:"):
-            return line.split(":", 1)[1].strip()
-    raise AssertionError(f"no Quality tier line in:\n{result}")
 
 
 def test_quality_tier_classification():
