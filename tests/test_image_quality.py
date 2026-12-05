@@ -360,3 +360,96 @@ def test_media_image_sort_writes_explicit_output(tmp_path, monkeypatch):
     assert [row["source"] for row in payload["kept"]] == [str(good)]
     assert [row["source"] for row in payload["filtered"]] == [str(blurred)]
     assert payload["filtered"][0]["kept"] is False
+
+
+def _write_ui_png(path: Path, width: int, height: int, hex_color: str) -> None:
+    """Write a solid-color UI card PNG (light or dark flat shade)."""
+    import numpy as np
+
+    cv2 = __import__("cv2")
+    h = hex_color.lstrip("#")
+    color = (int(h[4:6], 16), int(h[2:4], 16), int(h[0:2], 16))  # BGR
+    img = np.full((height, width, 3), color, dtype=np.uint8)
+    # A crisp rectangular card edge keeps Laplacian variance high.
+    cv2.rectangle(
+        img, (width // 4, height // 4), (3 * width // 4, 3 * height // 4), (0, 0, 0), 4
+    )
+    cv2.imwrite(str(path), img)
+
+
+def test_quality_tier_ui_profile_accepts_light_and_dark_ui_cards():
+    # Light card mean gray ~248 is photo "overexposed" (poor) but ui good.
+    light_metrics = {
+        "blur_score": 600.0,
+        "brightness": 248.0,
+        "contrast": 12.0,
+    }
+    dark_metrics = {
+        "blur_score": 600.0,
+        "brightness": 11.0,
+        "contrast": 12.0,
+    }
+    assert media_mod.quality_tier(light_metrics, profile="photo") == "poor"
+    assert media_mod.quality_tier(dark_metrics, profile="photo") == "poor"
+    assert media_mod.quality_tier(light_metrics, profile="ui") == "good"
+    assert media_mod.quality_tier(dark_metrics, profile="ui") == "good"
+    assert media_mod.quality_tier(light_metrics, profile="motion") == "good"
+    assert media_mod.quality_tier(dark_metrics, profile="motion") == "good"
+
+
+def test_quality_tier_ui_profile_still_flags_blurry_ui(tmp_path):
+    blurry = tmp_path / "blurry_ui.png"
+    _write_ui_png(blurry, 300, 300, "#F4F7FC")
+    # Heavily blur destroys the card edge -> low Laplacian -> poor even under ui.
+
+    cv2 = __import__("cv2")
+    img = cv2.imread(str(blurry), cv2.IMREAD_COLOR)
+    cv2.GaussianBlur(img, (51, 51), 0, img)
+    cv2.imwrite(str(blurry), img)
+    metrics = media_mod._image_stats(blurry)
+    assert metrics["blur_score"] < 100.0
+    assert media_mod.quality_tier(metrics, profile="ui") == "poor"
+
+
+def test_media_image_quality_ui_profile_reports_profile(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    path = tmp_path / "ui_light.png"
+    _write_ui_png(path, 640, 480, "#F4F7FC")
+    result = asyncio.run(media.server.media_image_quality(str(path), profile="ui"))
+    assert (
+        '"profile": "ui"' in result
+        or "profile: ui" in result
+        or "Profile: ui" in result
+    )
+    quality_json = next(cache.rglob("quality.json"))
+    payload = json.loads(quality_json.read_text())
+    assert payload.get("profile") == "ui"
+    assert payload["tier"] == "good"
+
+
+def test_media_image_quality_default_profile_is_photo(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    path = tmp_path / "photo.png"
+    _write_ui_png(path, 640, 480, "#F4F7FC")
+    result = asyncio.run(media.server.media_image_quality(str(path)))
+    assert (
+        '"profile": "photo"' in result
+        or "profile: photo" in result
+        or "Profile: photo" in result
+    )
+
+
+def test_quality_tier_ui_ignores_natural_photo_brisque_and_supports_auto():
+    ui_with_high_brisque = {
+        "blur_score": 450.0,
+        "brightness": 248.0,
+        "contrast": 14.0,
+        "brisque_score": 68.0,
+    }
+    assert media_mod.quality_tier(ui_with_high_brisque, profile="photo") == "poor"
+    assert media_mod.quality_tier(ui_with_high_brisque, profile="ui") == "good"
+    assert media_mod.quality_tier(ui_with_high_brisque, profile="auto") == "good"
