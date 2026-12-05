@@ -135,6 +135,60 @@ def test_align_empty_inputs():
     assert result.verdict == "inconclusive"
     assert result.share_within_tolerance is None
     assert result.baseline_share is None
+    assert result.baseline_median_distance_s is None
+    assert result.enrichment_z is None
+
+
+def test_align_saturated_dense_onsets_clamps_to_inconclusive():
+    # 155 onsets over 22.5s (~6.9/s) -> baseline_share > 0.85
+    onsets = [round(i * 0.145, 3) for i in range(155)]
+    cuts = [2.53, 4.51, 8.51, 12.51, 16.51, 19.51]
+    res = media_mod.align_cuts_to_onsets(
+        cuts=cuts, onsets=onsets, duration=22.5, beats=onsets[::2], tolerance=0.08
+    )
+    assert res.baseline_share is not None and res.baseline_share >= 0.80
+    assert res.baseline_median_distance_s is not None
+    assert res.enrichment_z is not None
+    assert res.verdict in ("synced", "inconclusive")
+    assert res.verdict != "unsynced"
+    assert res.verdict == "inconclusive"
+
+
+def test_align_saturated_dense_onsets_confirms_sync_by_enrichment_z():
+    onsets = [round(i * 0.145, 3) for i in range(155)]
+    cuts = [round(i * 0.29, 3) for i in range(4, 70, 10)]
+    res = media_mod.align_cuts_to_onsets(
+        cuts=cuts, onsets=onsets, duration=22.5, beats=onsets[::2], tolerance=0.08
+    )
+    assert res.baseline_share is not None and res.baseline_share >= 0.80
+    assert res.enrichment_z is not None and res.enrichment_z >= 1.5
+    assert res.verdict == "synced"
+
+
+def test_align_saturated_dense_onsets_confirms_sync_by_median_and_beat_phase():
+    onsets = [round(i * 0.145, 3) for i in range(155)]
+    beats = onsets[::2]
+    # Lead beats by 29ms (beat_phase ~ 0.90, median 0.029 <= 0.1*0.5, z < 1.5).
+    cuts = [round(b - 0.029, 3) for b in beats[6:66:10]]
+    res = media_mod.align_cuts_to_onsets(
+        cuts=cuts, onsets=onsets, duration=22.5, beats=beats, tolerance=0.1
+    )
+    assert res.baseline_share is not None and res.baseline_share >= 0.80
+    assert res.median_distance_s is not None and res.median_distance_s <= 0.05
+    assert (
+        res.beat_phase is not None and min(res.beat_phase, 1.0 - res.beat_phase) <= 0.15
+    )
+    assert res.verdict == "synced"
+
+
+def test_align_sparse_offbeat_cuts_still_unsynced():
+    res = media_mod.align_cuts_to_onsets(
+        [0.25, 1.25, 2.25, 3.25], [0.5, 1.5, 2.5, 3.5], duration=4.0, tolerance=0.1
+    )
+    assert res.baseline_share is not None and res.baseline_share < 0.80
+    assert res.baseline_median_distance_s is not None
+    assert res.enrichment_z is not None
+    assert res.verdict == "unsynced"
 
 
 def test_media_avsync_tool(tmp_path, monkeypatch):
@@ -213,3 +267,22 @@ def test_media_avsync_requires_beats(tmp_path, monkeypatch):
         assert "media_beats" in str(error)
     else:
         raise AssertionError("missing beats.json must raise ToolError naming it")
+
+
+def test_media_avsync_explicit_cuts_and_baseline_median(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    monkeypatch.setenv("MEDIA_RHYTHM_BIN", str(REPO_ROOT / "rhythm" / "rhythm.sh"))
+    path = _write_cut_on_beats_video(tmp_path / "amv.mp4", tmp_path)
+    asyncio.run(media.server.media_beats(str(path)))
+    # Video has 3 scdet cuts (1/2/3 s); passing 2 explicit cuts overrides scdet.
+    result = asyncio.run(media.server.media_avsync(str(path), cuts=[1.0, 2.0]))
+    assert "# media_avsync" in result
+    assert "Baseline median:" in result, result
+    assert "Verdict: synced" in result, result
+    sync_json = next(cache.rglob("sync.json"))
+    payload = json.loads(sync_json.read_text())
+    assert payload["cuts"] == 2, payload
+    assert payload["baseline_median_distance_s"] is not None
+    assert payload["enrichment_z"] is not None

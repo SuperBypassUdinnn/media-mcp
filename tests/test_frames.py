@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from media import media
+from media import media, server
 from tests import fixtures
 
 # Exactly as the brief writes them ------------------------------------------------
@@ -239,6 +240,169 @@ def test_resolve_font_unset_falls_back_to_fontconfig(monkeypatch):
     assert font is None or font.is_file()
 
 
+def test_media_frames_label_and_edge_cache_keys_do_not_collide(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    src = fixtures.make_motion_patch(tmp_path / "clip.mp4")
+
+    labelled_text = asyncio.run(
+        server.media_frames(str(src), at=[1.0], labels=True, max_edge=640)
+    )
+    labelled_paths = _png_paths(labelled_text)
+    assert len(labelled_paths) == 1
+    labelled_path = labelled_paths[0]
+    labelled_bytes = labelled_path.read_bytes()
+
+    unlabelled_text = asyncio.run(
+        server.media_frames(str(src), at=[1.0], labels=False, max_edge=640)
+    )
+    unlabelled_paths = _png_paths(unlabelled_text)
+    assert len(unlabelled_paths) == 1
+    unlabelled_path = unlabelled_paths[0]
+    unlabelled_bytes = unlabelled_path.read_bytes()
+
+    assert labelled_path.name == "000001-000_l1_e640.png"
+    assert unlabelled_path.name == "000001-000_l0_e640.png"
+    assert labelled_path != unlabelled_path
+    assert labelled_path.is_file()
+    assert labelled_path.read_bytes() == labelled_bytes
+    assert labelled_bytes != unlabelled_bytes
+
+    small_text = asyncio.run(
+        server.media_frames(str(src), at=[1.0], labels=False, max_edge=320)
+    )
+    small_path = _png_paths(small_text)[0]
+    assert small_path.name == "000001-000_l0_e320.png"
+    assert unlabelled_path.is_file()
+
+    sheet_l1 = _png_paths(
+        asyncio.run(
+            server.media_frames(
+                str(src), at=[1.0, 2.0], tile="sheet", labels=True, max_edge=640
+            )
+        )
+    )[0]
+    sheet_l0 = _png_paths(
+        asyncio.run(
+            server.media_frames(
+                str(src), at=[1.0, 2.0], tile="sheet", labels=False, max_edge=640
+            )
+        )
+    )[0]
+    strip_l1 = _png_paths(
+        asyncio.run(
+            server.media_frames(
+                str(src), at=[1.0, 2.0], tile="filmstrip", labels=True, max_edge=640
+            )
+        )
+    )[0]
+    assert sheet_l1.name == "000001-000-000002-000_sheet_l1_e640.png"
+    assert sheet_l0.name == "000001-000-000002-000_sheet_l0_e640.png"
+    assert strip_l1.name == "000001-000-000002-000_filmstrip_l1_e640.png"
+    assert len({sheet_l1, sheet_l0, strip_l1}) == 3
+    assert all(p.is_file() for p in (sheet_l1, sheet_l0, strip_l1))
+
+
+def test_media_frames_concurrent_calls_do_not_race(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    src = fixtures.make_motion_patch(tmp_path / "clip.mp4")
+
+    async def run_concurrent() -> list[str | list]:
+        results = await asyncio.gather(
+            server.media_frames(
+                str(src), at=2.0, window=1.0, fps=2, labels=True, max_edge=480
+            ),
+            server.media_frames(str(src), at=[1.0, 2.0], labels=True, max_edge=480),
+            server.media_frames(
+                str(src), at=[1.0, 2.0], labels=True, max_edge=480, image_inline=True
+            ),
+            server.media_frames(str(src), at=[1.0, 2.0], labels=False, max_edge=480),
+            server.media_frames(
+                str(src), at=2.0, window=1.0, fps=2, labels=False, max_edge=480
+            ),
+        )
+        return list(results)
+
+    outputs = asyncio.run(run_concurrent())
+    distinct_sets: list[list[Path]] = []
+    for item in outputs:
+        text = item if isinstance(item, str) else item[0].text
+        paths = _png_paths(text)
+        assert paths, f"no frame paths returned: {text}"
+        for path in paths:
+            assert path.is_file()
+            assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        distinct_sets.append(paths)
+
+    # Calls 0, 1, 3, 4 target distinct cache keys; call 2 intentionally shares
+    # call 1's target paths with image_inline=True to verify atomic os.replace.
+    unique_outputs = (
+        distinct_sets[0] + distinct_sets[1] + distinct_sets[3] + distinct_sets[4]
+    )
+    assert len(set(unique_outputs)) == len(unique_outputs)
+    assert distinct_sets[1] == distinct_sets[2]
+    assert list(cache.rglob("media-frames-*")) == []
+    assert list(cache.rglob("media-tiles-*")) == []
+    assert list(cache.rglob("media-ass-*")) == []
+    assert list(cache.rglob("*.tmp")) == []
+
+
+def test_burned_label_is_compact_bottom_right_badge(tmp_path):
+    assert media._label_font_size(240) == 14
+    assert media._label_font_size(320) == 14
+    assert media._label_font_size(640) == 24
+    assert media._label_font_size(1280) == 28
+    assert media._label_font_size(1920) == 28
+
+    src = fixtures.make_motion_patch(tmp_path / "clip.mp4")
+    raw_frame = media.extract_frame(src, 1.0, None, 1280)
+    unlabelled = media.render_sheet([(1.0, raw_frame)], labels=False, max_edge=1280)
+    labelled = media.render_sheet([(1.0, raw_frame)], labels=True, max_edge=1280)
+
+    width, height = png_size(labelled)
+    assert (width, height) == (1280, 720)
+
+    doc = media._label_ass_document(width, height, "00:00:01.000", "Noto Sans Mono", 28)
+    style_line = next(
+        line for line in doc.splitlines() if line.startswith("Style: Label,")
+    )
+    fields = style_line.split(",")
+    # Format: Name(0), Fontname(1), Fontsize(2), Primary(3), Secondary(4),
+    # OutlineColour(5), BackColour(6), Bold(7)..Angle(14), BorderStyle(15),
+    # Outline(16), Shadow(17), Alignment(18), MarginL(19), MarginR(20), MarginV(21)
+    assert fields[5] == "&H55000000", (
+        f"expected translucent dark pill fill OutlineColour=&H55000000, got {style_line}"
+    )
+    assert fields[6] == "&H99000000", (
+        f"expected BackColour=&H99000000, got {style_line}"
+    )
+    assert fields[15] == "3", f"expected BorderStyle=3 opaque box, got {style_line}"
+    assert fields[16] == "4", f"expected Outline=4 padding, got {style_line}"
+    assert fields[17] == "0", f"expected Shadow=0, got {style_line}"
+    assert fields[18] == "3", f"expected Alignment=3 bottom-right, got {style_line}"
+    assert fields[20] == "12", f"expected MarginR=12, got {style_line}"
+    assert fields[21] == "10", f"expected MarginV=10, got {style_line}"
+
+    raw_u = _decode_rgb24(unlabelled)
+    raw_l = _decode_rgb24(labelled)
+    top_left_diff = _region_diff_pixels(raw_u, raw_l, width, 0, 0, 480, 200)
+    bottom_right_diff = _region_diff_pixels(
+        raw_u, raw_l, width, width - 360, height - 100, width, height
+    )
+    total_diff = _region_diff_pixels(raw_u, raw_l, width, 0, 0, width, height)
+
+    assert top_left_diff == 0, f"top-left occluded by {top_left_diff} pixels"
+    assert bottom_right_diff > 500, (
+        f"expected visible bottom-right badge, got {bottom_right_diff} changed pixels"
+    )
+    assert total_diff / (width * height) < 0.02, (
+        f"badge covers too much area: {total_diff}/{width * height} pixels"
+    )
+
+
 # Helpers the brief's tests need --------------------------------------------------
 
 
@@ -269,3 +433,65 @@ def _label_text(seconds: float) -> str:
     minutes, rest = divmod(rest, 60_000)
     secs, millis = divmod(rest, 1000)
     return f"{hours:02d}:{minutes:02d}:{secs:02d}.{millis:03d}"
+
+
+def _png_paths(text: str) -> list[Path]:
+    """Return the absolute PNG paths `media_frames` printed, in order."""
+    paths: list[Path] = []
+    for line in text.splitlines():
+        candidate = line.strip()
+        if candidate.startswith("[") and "]" in candidate:
+            candidate = candidate.split("]", 1)[1].strip()
+        if candidate.startswith("/") and candidate.endswith(".png"):
+            paths.append(Path(candidate))
+    return paths
+
+
+def _decode_rgb24(png_bytes: bytes) -> bytes:
+    """Decode PNG bytes into raw RGB24 pixels through ffmpeg."""
+    done = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostdin",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-i",
+            "-",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        input=png_bytes,
+        capture_output=True,
+        check=True,
+    )
+    return done.stdout
+
+
+def _region_diff_pixels(
+    first: bytes,
+    second: bytes,
+    width: int,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+) -> int:
+    """Count pixels whose RGB values differ between two same-size RGB24 frames."""
+    changed = 0
+    for y in range(y0, y1):
+        row = y * width
+        for x in range(x0, x1):
+            idx = (row + x) * 3
+            if (
+                first[idx] != second[idx]
+                or first[idx + 1] != second[idx + 1]
+                or first[idx + 2] != second[idx + 2]
+            ):
+                changed += 1
+    return changed
