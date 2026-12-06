@@ -33,7 +33,7 @@ libsvm-official==3.37.0
 mcp==2.3.0
 mcp-types==2.3.0
 networkx==3.7
-numpy==2.5.4
+numpy==2.5.5
 opencv-python-headless==5.0.0.93
 opentelemetry-api==1.45.1
 packaging==26.3
