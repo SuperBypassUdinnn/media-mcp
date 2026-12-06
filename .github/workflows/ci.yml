@@ -48,11 +48,12 @@ jobs:
       - name: Static checks
         run: |
           uv pip install --python media/.venv/bin/python vulture
-          media/.venv/bin/python -m ruff check .
-          media/.venv/bin/python -m ruff format --check .
-          # Dead-code gate: blocking in CI (full mode); whitelist.py carries the
-          # documented false positives.
-          media/.venv/bin/python -m vulture --exclude "*venv*,*build*,*dist*,*node_modules*" . whitelist.py
+
+      - name: Quality verification pipeline
+        # Single gate entrypoint (pre-commit and CI run the same checks): ruff,
+        # pytest, vulture dead-code (blocking; whitelist.py carries the
+        # documented false positives), and the documentation drift gate.
+        run: media/.venv/bin/python scripts/verify_pipeline.py
 
       - name: Cache APT package archives
         uses: actions/cache@v4
@@ -83,5 +84,3 @@ jobs:
           espeak-ng --version | head -1
           fc-match monospace
 
-      - name: Test suite
-        run: media/.venv/bin/python -m pytest -q

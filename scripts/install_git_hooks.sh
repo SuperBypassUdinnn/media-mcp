@@ -1,4 +1,17 @@
 #!/usr/bin/env bash
+# install_git_hooks.sh - point core.hooksPath at .githooks/ for this checkout.
+#
+# Purpose:
+#   One-command activation of the repository's git hooks (pre-commit runs
+#   scripts/verify_pipeline.py --fast).
+#
+# Data & Logic Flow:
+#   repo root detection -> .git presence check (dir or submodule file) ->
+#   git config core.hooksPath .githooks -> confirmation message.
+#
+# Key Components:
+#   - REPO_ROOT resolution
+#   - core.hooksPath configuration
 # install_git_hooks.sh - Configure git to use version-controlled .githooks/
 set -euo pipefail
 

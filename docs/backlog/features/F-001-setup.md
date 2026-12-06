@@ -2,7 +2,7 @@
 
 - **Parent Plan**: [`.planning/01-monolith-split-and-gates.md`](../../../.planning/01-monolith-split-and-gates.md)
 - **Target Issue**: n/a (workspace governance standardization)
-- **Status**: In Progress (lands with the governance scaffold commit)
+- **Status**: Merged (landed directly on main as e4030d0; parent pointer advanced in media-studio fcca587)
 - **Author**: AI Agent / Developer
 
 ## 1. Problem Statement & Scope
@@ -19,7 +19,7 @@ hierarchy, documentation drift gate, dead-code gate, git hooks, and CI wiring.
       (`scripts/doc_drift_check.py` + `docs/contracts/doc-contracts.json`).
 - [x] Configured pre-commit git hooks (`.githooks/` + `scripts/install_git_hooks.sh`).
 - [x] Wired `vulture` into CI so the full-mode dead-code gate blocks.
-- [ ] Land the scaffold commit and fast-forward the parent repository pointer.
+- [x] Landed the scaffold commit (e4030d0); parent pointer fast-forwarded (fcca587).
 
 ## 3. Objective Verification Matrix
 | Command | Result | Notes |

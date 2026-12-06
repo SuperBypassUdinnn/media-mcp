@@ -1,5 +1,20 @@
 #!/usr/bin/env python3
-"""sync_backlog_status.py - Validate consistency between .planning and docs/backlog."""
+"""sync_backlog_status.py - Validate consistency between .planning and docs/backlog.
+
+Purpose:
+    Enforce backlog parity: every plan file under .planning/0*.md must be
+    registered in .planning/README.md, and the feature-log directory must
+    exist.
+
+Data & Logic Flow:
+    .planning/README.md -> registered-plan extraction (regex) -> comparison
+    against on-disk plan files -> parity verdict (exit 1 under --check).
+
+Key Components:
+    - registered-plan regex scan
+    - orphaned-plan detection
+    - --check gate for pre-commit/CI
+"""
 
 from __future__ import annotations
 

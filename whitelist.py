@@ -15,8 +15,8 @@ Key Components:
     - ``log_message``: ``http.server`` callback invoked by the framework
 """
 
-# media/avsync.py: dataclass field consumed via dataclasses.asdict() when the
-# sync report is serialized into tool output.
+# media/avsync.py: dataclass field copied into the sync report payload that
+# server_work_audio serializes (manual dict literal), never read by attribute.
 tolerance_s
 
 # media/contracts.py: deliberate no-op parameter of build_argv; the pipeline

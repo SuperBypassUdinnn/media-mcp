@@ -36,7 +36,7 @@ Canonical repository governance contract for OpenCode and Antigravity AI agents.
 - Backlog Parity Gate: `python3 scripts/sync_backlog_status.py --check`
 - Documentation Drift Gate: `python3 scripts/doc_drift_check.py --check`
 - Module Ceiling Gate (parent repo): `python3 scripts/check_module_loc.py --strict media` - every `media/` module stays under 600 lines
-- Dead-Code Gate: `scripts/verify_pipeline.py` scans unused declarations and exports (vulture for this repo) - warnings in `--fast`, blocking in full mode
+- Dead-Code Gate: `scripts/verify_pipeline.py` scans unused declarations and exports with vulture (documented false positives live in `whitelist.py`) - warnings in `--fast`, blocking in full mode
 - End-to-End (E2E) Gate: `scripts/verify_pipeline.py` auto-detects E2E suites in full mode (skipped under `--fast`); the stdio contract test (`tests/test_stdio_contract.py`) is part of the unit suite and always runs
 
 ## Architectural & Behavioral Governance

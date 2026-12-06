@@ -1,0 +1,7 @@
+# Default owner for every path; governance contracts routed explicitly.
+* @SuperBypassUdinnn
+
+/AGENTS.md @SuperBypassUdinnn
+/CODING_STANDARDS.md @SuperBypassUdinnn
+/docs/ARCHITECTURE.md @SuperBypassUdinnn
+/docs/contracts/ @SuperBypassUdinnn
