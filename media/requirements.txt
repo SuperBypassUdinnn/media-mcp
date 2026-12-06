@@ -54,7 +54,7 @@ scikit-image==0.26.0
 scipy==1.18.1
 sse-starlette==3.5.0
 starlette==1.8.0
-tifffile==2026.10.15
+tifffile==2026.11.26
 truststore==0.10.5
 typing-extensions==4.16.0
 typing-inspection==0.4.4
