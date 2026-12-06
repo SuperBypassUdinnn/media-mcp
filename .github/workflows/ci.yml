@@ -50,7 +50,7 @@ jobs:
           uv pip install --python media/.venv/bin/python vulture
 
       - name: Cache APT package archives
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           # Holds the .deb files apt-get install downloads. On a cache hit the
           # install skips the network download (apt-get update still runs to
