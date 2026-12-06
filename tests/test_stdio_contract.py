@@ -91,7 +91,6 @@ class ServerSession:
         self._stopped: asyncio.Event | None = None
         self._session: ClientSession | None = None
         self._error: BaseException | None = None
-        self._pending = None
         self._stderr = stderr_path.open("w", encoding="utf-8")
         self._thread = threading.Thread(
             target=self._serve, name="media-server-session", daemon=True
@@ -171,9 +170,7 @@ class ServerSession:
     def start_transcript(self, source: str, deadline: float = 15.0) -> int:
         """Start a transcript call in the background; return its child's pid."""
         assert self._session is not None
-        self._pending = self.submit(
-            self._call_raw("media_transcript", {"source": source})
-        )
+        self.submit(self._call_raw("media_transcript", {"source": source}))
         assert _wait_for_file(self.pidfile, deadline), (
             f"the fake transcribe never wrote {self.pidfile}"
         )

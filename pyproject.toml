@@ -1,6 +1,9 @@
 [tool.ruff]
 line-length = 88
-extend-exclude = ["docs"]
+# whitelist.py is the vulture dead-code whitelist: bare-name references that
+# ruff would flag as useless expressions (B018) or undefined names (F821) are
+# exactly its format. See scripts/verify_pipeline.py for the vulture wiring.
+extend-exclude = ["docs", "whitelist.py"]
 
 
 [tool.pytest.ini_options]

@@ -1,5 +1,20 @@
 """URL ingestion: `yt-dlp` downloads into the cache entry's `media/` directory.
 
+Purpose:
+    The one place a URL becomes a local file: run ``yt-dlp`` (or reuse an
+    already-completed download) inside the handed cache entry, never touching
+    a source and never writing outside the entry.
+
+Data & Logic Flow:
+    URL + entry -> reuse check under ``<entry>/media/`` -> ``yt-dlp``
+    subprocess (4 GiB / 4 hour refusal caps) -> probe + size measurement ->
+    completed file path or a verbatim stderr failure.
+
+Key Components:
+    - download entrypoint with reuse-before-network semantics
+    - hard refusal caps surfaced as failures, never silent truncation
+
+
 The design promises `yt-dlp` for YouTube and direct URL sources (line 24), the
 downloaded bytes under the cache entry's `media/` directory (line 272), a hard
 refusal cap of 4 GiB and 4 hours (lines 442 and 511-513), and yt-dlp's stderr

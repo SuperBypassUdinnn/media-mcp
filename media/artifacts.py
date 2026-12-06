@@ -1,5 +1,20 @@
 """Content identity and the on-disk artifact cache.
 
+Purpose:
+    Resolve every accepted source to an ``Identity`` (16-hex content key plus
+    kind string) and own the cache entry layout under ``<cache_root>/entries/``.
+
+Data & Logic Flow:
+    source bytes/URL -> chunked hashing (head/middle/tail 1 MiB) -> identity
+    key -> entry directory with ``meta.json`` plus staged artifacts
+    (``probe.json``, ``scenes.json``, ``transcript.json``, ``timeline.md``,
+    ``audio_events.json``, ``frames/``, ``ocr/``).
+
+Key Components:
+    - ``Identity`` resolution and sampled/strict hashing
+    - entry create/read helpers (no network access in this module)
+
+
 Every source the server accepts resolves here to an `Identity`: a 16-hex
 content key plus the kind string that explains how the key was derived. The
 key addresses a cache entry directory under `<cache_root>/entries/<key>`, and
@@ -26,8 +41,6 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 # The identity sample width: head, middle, and tail 1 MiB slices for sampled
 # identities, and the read granularity for strict full-file hashing.
 CHUNK = 1024 * 1024
-
-KINDS = frozenset({"file-sampled", "file-strict", "youtube", "url"})
 
 _META_NAME = "meta.json"
 

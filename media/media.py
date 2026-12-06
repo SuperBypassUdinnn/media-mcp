@@ -1,10 +1,8 @@
-"""Backward-compatible facade re-exporting all media analysis modules.
+"""Backward-compatible facade for ``media.media``.
 
 Purpose:
     Preserves the public and test-monkeypatchable ``media.media`` namespace
-    across modularized domain engines (``proc``, ``probe``, ``events``,
-    ``motion``, ``rhythm``, ``music``, ``vocal``, ``avsync``, ``frames``,
-    ``frames_crop``, ``ocr``, ``iqa``).
+    across the modularized domain engines.
 
 Data & Logic Flow:
     Callers import from ``media.media`` -> delegated to domain submodules.

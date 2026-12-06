@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# pre-commit - Run automated quality and documentation-drift verification before committing
+set -euo pipefail
+
+echo "[*] Running pre-commit verification pipeline..."
+PYTHON_BIN="python3"
+if [ -f "media/.venv/bin/python" ]; then
+    PYTHON_BIN="media/.venv/bin/python"
+fi
+
+if "$PYTHON_BIN" scripts/verify_pipeline.py --fast; then
+    echo "[PASS] Pre-commit quality verification passed."
+    exit 0
+else
+    echo "[FAIL] Pre-commit verification failed! Fix issues or bypass with git commit --no-verify" >&2
+    exit 1
+fi
