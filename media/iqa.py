@@ -16,6 +16,7 @@ Key Components:
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from media.proc import MediaError
@@ -31,6 +32,7 @@ except ImportError:
     _brisque_pkg = None
 
 _brisque_model = None
+_BRISQUE_LOCK = threading.Lock()
 _TIER_RANK = {"poor": 0, "fair": 1, "good": 2}
 
 
@@ -162,29 +164,32 @@ def _brisque_score(img) -> float | None:
 
     Returns ``None`` when the `brisque` package is not installed or scoring
     fails, so the caller can degrade gracefully. The BRISQUE model is loaded
-    once and reused across calls.
+    once and reused across calls. Lazy model creation and every ``.score``
+    call are serialized under ``_BRISQUE_LOCK`` so concurrent callers never
+    initialize or query the model at the same time.
     """
     global _brisque_model
     if _brisque_pkg is None:
         return None
-    if _brisque_model is None:
-        _brisque_model = _brisque_pkg.BRISQUE()
-    score = None
-    try:
-        rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        score = _brisque_model.score(rgb)
-        return float(score)
-    except (TypeError, ValueError):
-        # `score` may return a numpy array or scalar; convert defensively.
+    with _BRISQUE_LOCK:
+        if _brisque_model is None:
+            _brisque_model = _brisque_pkg.BRISQUE()
+        score = None
         try:
-            import numpy as np
-
-            arr = np.asarray(score)
-            return float(arr.item()) if arr.ndim == 0 else None
+            rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            score = _brisque_model.score(rgb)
+            return float(score)
         except (TypeError, ValueError):
+            # `score` may return a numpy array or scalar; convert defensively.
+            try:
+                import numpy as np
+
+                arr = np.asarray(score)
+                return float(arr.item()) if arr.ndim == 0 else None
+            except (TypeError, ValueError):
+                return None
+        except cv2.error:
             return None
-    except cv2.error:
-        return None
 
 
 def _blur_tier(blur: float, profile: str = DEFAULT_QUALITY_PROFILE) -> str:

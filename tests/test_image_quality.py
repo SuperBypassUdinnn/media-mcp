@@ -251,6 +251,61 @@ def test_brisque_score_degrades_gracefully():
     assert score is None or isinstance(score, float)
 
 
+def test_brisque_score_is_serialized_under_concurrent_threads(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Concurrent ``_image_stats`` calls must serialize BRISQUE inference.
+
+    The lazy ``_brisque_model`` creation and every ``.score(rgb)`` call are
+    guarded by ``_BRISQUE_LOCK``, so no two threads score at once and the
+    model is initialized exactly once.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from media import iqa
+
+    active = 0
+    overlap = False
+    created = []
+
+    class GuardedBrisque:
+        def score(self, rgb) -> float:
+            nonlocal active, overlap
+            active += 1
+            if active > 1:
+                overlap = True
+            time.sleep(0.02)
+            active -= 1
+            return 22.5
+
+    class FakePkg:
+        class BRISQUE:
+            def __init__(self):
+                created.append(1)
+                time.sleep(0.02)
+
+            def score(self, rgb):
+                return 22.5
+
+    # Lazy model creation is serialized under _BRISQUE_LOCK (exactly one init).
+    monkeypatch.setattr(iqa, "_brisque_model", None)
+    monkeypatch.setattr(iqa, "_brisque_pkg", FakePkg)
+    p = tmp_path / "ui.png"
+    _write_checkerboard(p, 200, 200)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: iqa._image_stats(p), range(8)))
+    assert len(created) == 1
+    assert all(r["brisque_score"] == 22.5 for r in results)
+
+    # Repeated .score calls are serialized: no two threads overlap.
+    monkeypatch.setattr(iqa, "_brisque_model", GuardedBrisque())
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: iqa._image_stats(p), range(8)))
+    assert all(r["brisque_score"] == 22.5 for r in results)
+    assert overlap is False
+
+
 def test_media_image_sort_keps_best_first(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     cache.mkdir()
