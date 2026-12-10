@@ -41,6 +41,10 @@ tests/             pytest suite incl. the stdio contract test
 5. **Optional heavy stacks**: transcription (torch/faster-whisper) and rhythm
    (librosa) live in their own virtualenvs and are skipped gracefully when
    absent; CI builds the rhythm venv from its pinned manifest.
+6. **BRISQUE thread-safety**: ``media/iqa.py`` serializes lazy ``_brisque_model``
+   creation and every ``.score`` call under ``_BRISQUE_LOCK`` (a
+   ``threading.Lock``) so concurrent ``_image_stats`` callers never initialize
+   or query the BRISQUE model at the same time.
 
 ## Virtualenvs
 
