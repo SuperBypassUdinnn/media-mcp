@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import struct
 import subprocess
 import zlib
 from dataclasses import replace
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
+import media.server as server_mod
 from media import media
 from tests import fixtures
 
@@ -117,7 +122,76 @@ def test_value_flicker_fixture_is_found_by_real_ocr(tmp_path):
     assert found[0].before == "80" and found[0].after == "80"
 
 
-# Helpers -------------------------------------------------------------------------
+# Standalone image resolutions of the brief ------------------------------------
+
+
+def test_media_ocr_accepts_standalone_image(tmp_path, monkeypatch):
+    """A no-video source that decodes as an image is OCR'd as a single frame.
+
+    The probe is faked to report no video stream (ffprobe gives real images a
+    video stream, which would send them down the frame pipeline instead); the
+    decode, the OCR, and the report rendering are all real.
+    """
+    png = _text_png(tmp_path / "sample.png", "LANJUT 42")
+    monkeypatch.setattr(media, "probe", _no_video_probe)
+
+    report = asyncio.run(server_mod.media_ocr(str(png)))
+    assert "LANJUT" in report.upper()
+
+
+def test_media_ocr_image_rejects_timeline_params(tmp_path, monkeypatch):
+    """Explicit timeline params on a standalone image refuse with 'no timeline'."""
+    png = _text_png(tmp_path / "sample.png", "LANJUT 42")
+    monkeypatch.setattr(media, "probe", _no_video_probe)
+
+    with pytest.raises(ToolError, match="no timeline"):
+        asyncio.run(server_mod.media_ocr(str(png), at=[1.0]))
+
+
+def test_media_ocr_corrupt_image_names_the_file(tmp_path, monkeypatch):
+    """A corrupt image raises a MediaError that names the file."""
+    corrupt = tmp_path / "broken.png"
+    corrupt.write_bytes(b"not an image")
+    monkeypatch.setattr(media, "probe", _no_video_probe)
+
+    with pytest.raises(ToolError, match="broken.png"):
+        asyncio.run(server_mod.media_ocr(str(corrupt), at=None))
+
+
+# Helpers ----------------------------------------------------------------------
+
+
+def _no_video_probe(path: Path) -> media.ProbeResult:
+    """Probe stand-in: every source reports no video stream."""
+    return media.ProbeResult(
+        duration=0.0,
+        width=0,
+        height=0,
+        fps=0.0,
+        video_codec="",
+        audio_codec="",
+        has_video=False,
+        has_audio=False,
+        audio_offset=0.0,
+        size_bytes=0,
+    )
+
+
+def _text_png(path: Path, text: str) -> Path:
+    """Write a crisp PNG rendering `text` in black on white."""
+    image = np.full((240, 320, 3), 255, dtype=np.uint8)
+    cv2.putText(
+        image,
+        text,
+        (30, 140),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.1,
+        (0, 0, 0),
+        2,
+        cv2.LINE_AA,
+    )
+    cv2.imwrite(str(path), image)
+    return path
 
 
 def make_sample(path: Path, **kwargs) -> Path:

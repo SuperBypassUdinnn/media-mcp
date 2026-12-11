@@ -47,6 +47,7 @@ from media.server_config import (
 )
 from media.server_pipeline import (
     _candidate_timestamps,
+    _decode_image_png_bytes,
     _ensure_transcript,
     _record_ocr_changes,
     _refresh_timeline,
@@ -65,6 +66,37 @@ def _s_get(name: str, default):
     return getattr(mod, name, default) if mod is not None else default
 
 
+def _refuse_image_timeline_params(
+    at: object,
+    window: object,
+    fps: object,
+    count: object,
+    crop: object,
+    track: bool,
+    path: Path,
+) -> None:
+    """Refuse explicit timeline params on a standalone image source.
+
+    Only values that differ from ``media_ocr``'s function defaults count as
+    explicitly set (``at="scenes"``, ``window=fps=count=crop=None``,
+    ``track=False``), so a bare image source with every default passes through
+    while any explicitly-set timeline param raises a `MediaError` naming the
+    file and "no timeline".
+    """
+    if (
+        at != "scenes"
+        or window is not None
+        or fps is not None
+        or count is not None
+        or crop is not None
+        or track
+    ):
+        raise MediaError(
+            f"{path} is a standalone image with no timeline; "
+            "at/window/fps/count/crop/track do not apply"
+        )
+
+
 def _ocr_work(
     settings: Settings,
     source: str,
@@ -79,10 +111,6 @@ def _ocr_work(
     identity: str,
     cancel: threading.Event,
 ) -> str:
-    span = validate_window(at, window)
-    count_value = validate_count(count)
-    fps_value = validate_fps(fps)
-    crop_spec = validate_crop(crop)
     psm_value = validate_count(psm, 6, 13, name="psm")
     language = str(lang or "eng")
     report = _Report()
@@ -92,45 +120,75 @@ def _ocr_work(
     _record_identity_note(report, identity_note)
     result = _ensure_probe(entry, path, report)
     _record_entry(entry, resolved)
-    _require_video_stream(path, result, "no frame can be extracted for OCR")
 
-    if isinstance(at, str) and at.strip().lower() == "scenes":
-        stamps = _candidate_timestamps(
-            entry, path, result, SCENE_THRESHOLD_DEFAULT, count_value, report
-        )[:count_value]
-    else:
-        stamps = _requested_timestamps(
-            at, span, fps_value, result.duration, count_value
-        )
-        if isinstance(at, (list, tuple)) and len(at) > count_value:
-            report.capped.append(
-                f"ocr: {count_value} of {len(at)} requested timestamps "
-                f"(count cap {COUNT_CAP})"
+    if not result.has_video:
+        # Standalone image: decode it once and OCR the whole image as a
+        # single frame. No timeline, no frame extraction, no timestamps.
+        png_bytes: bytes
+        try:
+            png_bytes = _decode_image_png_bytes(path)
+        except MediaError:
+            _require_video_stream(path, result, "no frame can be extracted for OCR")
+            raise AssertionError("_require_video_stream must not return here")
+        _refuse_image_timeline_params(at, window, fps, count, crop, track, path)
+        recognized = media.ocr_png(png_bytes, psm=psm_value, lang=language)
+        results = [
+            media.OcrResult(
+                timestamp=0.0,
+                text=recognized.text,
+                confidence=recognized.confidence,
             )
-    if not stamps:
-        raise MediaError("no timestamps were selected for OCR")
-
-    start, stop = stamps[0], stamps[-1]
-    if len(stamps) > 1:
-        stop = min(result.duration, stop + (1.0 / max(1, fps_value)))
-    box = _resolve_crop_box(crop_spec, result, path, start, stop, fps_value, report)
-
-    ocr_dir = artifacts.stage_path(entry, "ocr/")
-    results: list[media.OcrResult] = []
-    for timestamp in stamps:
-        png = media.extract_frame(path, timestamp, box, settings.frame_max_edge)
-        recognized = media.ocr_png(png, psm=psm_value, lang=language)
-        record = media.OcrResult(
-            timestamp=timestamp,
-            text=recognized.text,
-            confidence=recognized.confidence,
-        )
-        results.append(record)
+        ]
+        ocr_dir = artifacts.stage_path(entry, "ocr/")
         _write_json(
-            ocr_dir / f"{_file_stamp(timestamp)}.json",
-            {"timestamp": timestamp, "text": record.text},
+            ocr_dir / f"{_file_stamp(0.0)}.json",
+            {"timestamp": 0.0, "text": recognized.text},
         )
-    report.computed.append("ocr")
+        report.computed.append("ocr")
+    else:
+        _require_video_stream(path, result, "no frame can be extracted for OCR")
+        span = validate_window(at, window)
+        count_value = validate_count(count)
+        fps_value = validate_fps(fps)
+        crop_spec = validate_crop(crop)
+
+        if isinstance(at, str) and at.strip().lower() == "scenes":
+            stamps = _candidate_timestamps(
+                entry, path, result, SCENE_THRESHOLD_DEFAULT, count_value, report
+            )[:count_value]
+        else:
+            stamps = _requested_timestamps(
+                at, span, fps_value, result.duration, count_value
+            )
+            if isinstance(at, (list, tuple)) and len(at) > count_value:
+                report.capped.append(
+                    f"ocr: {count_value} of {len(at)} requested timestamps "
+                    f"(count cap {COUNT_CAP})"
+                )
+        if not stamps:
+            raise MediaError("no timestamps were selected for OCR")
+
+        start, stop = stamps[0], stamps[-1]
+        if len(stamps) > 1:
+            stop = min(result.duration, stop + (1.0 / max(1, fps_value)))
+        box = _resolve_crop_box(crop_spec, result, path, start, stop, fps_value, report)
+
+        ocr_dir = artifacts.stage_path(entry, "ocr/")
+        results: list[media.OcrResult] = []
+        for timestamp in stamps:
+            png = media.extract_frame(path, timestamp, box, settings.frame_max_edge)
+            recognized = media.ocr_png(png, psm=psm_value, lang=language)
+            record = media.OcrResult(
+                timestamp=timestamp,
+                text=recognized.text,
+                confidence=recognized.confidence,
+            )
+            results.append(record)
+            _write_json(
+                ocr_dir / f"{_file_stamp(timestamp)}.json",
+                {"timestamp": timestamp, "text": record.text},
+            )
+        report.computed.append("ocr")
 
     lines = [
         "# media_ocr",

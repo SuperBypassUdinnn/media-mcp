@@ -22,6 +22,11 @@ from pathlib import Path
 
 from media import artifacts, contracts, media
 from media.media import MediaError
+
+try:
+    import cv2
+except ImportError:
+    cv2 = None
 from media.server_cache import (
     _choose_tier,
     _ensure_scene_candidates,
@@ -203,6 +208,29 @@ def _requested_timestamps(
     if span is not None:
         return _window_timestamps(center, span, fps, duration, cap)
     return [center]
+
+
+def _decode_image_png_bytes(path: Path) -> bytes:
+    """Decode one standalone image file into PNG bytes.
+
+    OpenCV reads the image in any format it understands and the pixels are
+    re-encoded as PNG, so `ocr_png` always receives a decodable PNG stream
+    and the source never needs a video stream or a timeline. Raises
+    `MediaError` naming `path` when OpenCV is unavailable or the file does
+    not decode as an image.
+    """
+    if cv2 is None:
+        raise MediaError(
+            f"{path} cannot be decoded as an image: opencv-python-headless "
+            "(cv2) is not installed in the server virtualenv"
+        )
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if image is None:
+        raise MediaError(f"could not decode image {path}; not an image cv2 reads")
+    ok, encoded = cv2.imencode(".png", image)
+    if not ok:
+        raise MediaError(f"{path} could not be encoded as a PNG image")
+    return encoded.tobytes()
 
 
 def _require_video_stream(
