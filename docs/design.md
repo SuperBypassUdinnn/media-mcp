@@ -107,6 +107,25 @@ does not relitigate them silently.
 | Artifact location | `~/.cache/media-mcp/`, overridable by `MEDIA_CACHE_DIR` | The cache is client-neutral and may be shared, so naming it after one client would mislead. |
 | Transcription pipeline | Promoted to one neutral copy in the repo; the opencode skill keeps its `SKILL.md` and becomes a thin wrapper | The stated portability trigger fired: a second consumer now exists. One copy avoids a duplicate 5 GB virtualenv and two whisper implementations. Keeping `SKILL.md` preserves the procedural knowledge (Hugging Face token setup, meaning of `--no-vad`, evidence rule) that a tool description cannot carry. |
 | Discovery | Self-sufficient tool descriptions, an opencode companion skill, one AGENTS.md pointer | Tool descriptions are the portable layer; the AGENTS.md pointer exists because a host's agents read an instruction file the tool list cannot reach. |
+| D1 Scope | Both gaps in one spec and plan; OCR standalone is a cheap early task | Covers text extraction for a standalone image and a general description path together; OCR-only would leave gap 2 open, describe-only would duplicate the tesseract path. |
+| D2 Visual coverage | Standalone images only; video-frame description is phase 2 | No change to `media_frames(image_inline=...)` or the image-limit plugin; video keyframes are deferred so this effort ships the image path without touching video. |
+| D3 Engine philosophy | Hybrid: local VLM plus deterministic fallback rung | A VLM alone violates the house degradation pattern; deterministic-only leaves gap 1 mostly open. The fallback (palette/orientation/brightness/contrast/edge-density plus tesseract excerpt) ships regardless. |
+| D4 Model selection policy | Pin the CLASS in this spec; a benchmark spike picks the verified candidate | The class must caption free text, fit 4 GB VRAM at fp16 (2 GB weight budget), carry an open license, run under `transformers` on Python 3.12 with plain PyPI torch, and degrade to CPU without code changes. |
+| D5 Runtime policy | GPU-first with automatic CPU fallback | Free-VRAM check before CUDA; OOM or insufficient VRAM drops to CPU, reported in the record. |
+| D6 Tool surface | Extend `media_ocr` to standalone images; new `media_describe` tool | `media_ocr` keeps its signature and gains image sources; `media_describe(sources, detail, identity)` is the new batch tool. |
+| D7 Output schema | Structured records + `descriptions.json` artifact + text summary | Per-image record with `description`, `engine`, `rung`, `degraded`, `elapsed_s`, `text_excerpt`, `detail`; one `descriptions.json` per source entry; status block via `_report_label_notes`. |
+| D8 Batch input shape | `sources: list` | House batch pattern from `media_image_sort`; one or more standalone image paths per call. |
+| D9 Fallback rung content | Heuristics (palette, orientation, brightness/contrast, edge density) plus a tesseract text excerpt | Heuristics alone discard readable text; the excerpt keeps what tesseract can read. Never silent: the status block states the degradation and reason. |
+| D10 `media_search` integration | Deferred to a follow-up proposal | Extending the search contract now would scope-creep this effort; `descriptions.json` is searchable later via a separate proposal. |
+
+## Image-to-text pathway: chosen engine
+
+The engine spike (Task 1) benchmarked `microsoft/Florence-2-base`, `HuggingFaceTB/SmolVLM-256M-Instruct`, and `Salesforce/blip-image-captioning-base` on the 3 spike probe images with ground truth on disk:
+
+- Spike venv (`torch` 2.6.0+cu124, `transformers` 5.27.1, GTX 1650 4 GB VRAM): Florence-2-base GPU fp16 `infer_s` 7.24-8.86 s/img at a `vram_used_mib` peak of 2038-2046 (~2.04 GB); CPU fp32 `infer_s` 5.40-7.23 s/img. Florence-2-base was the most detailed and accurate of the three on every probe image; SmolVLM misread the rally as a concert, and BLIP produced one-liners too shallow for gap 1.
+- Pinned pair (`torch==2.14.0`, `transformers==4.46.3`, per the repo torch rule): direct runner exit 0, CPU rung 18.85 s wall including model load with an accurate description; wave probe measured the GPU rung at 8.4 s/img on the pinned pair.
+
+**Chosen engine: `microsoft/Florence-2-base`** (MIT, 231.57M params, `AutoModelForCausalLM` + `trust_remote_code=True`, fp16). It meets every model-class criterion, peaks at ~2.04 GB VRAM (at the 2 GB budget but measured to fit), and its native `<CAPTION>`/`<DETAILED_CAPTION>`/`<MORE_DETAILED_CAPTION>` tasks serve the `detail` tiers. The spike venv's torch 2.6.0+cu124 violates the repo rule (min 2.14, CUDA 13 line), so `vision/requirements.txt` pins `torch==2.14.0` and `transformers==4.46.3`; Task 4's real smoke re-verified Florence-2-base inference on that pinned pair before integration.
 
 ## 4. Repository layout
 
@@ -167,13 +186,29 @@ descriptions consume model context.
 | `media_probe` | light | `source`, `identity` | Duration, resolution, fps, codecs, audio layout, container, per-stream `start_time` offsets, estimated processing cost per stage |
 | `media_manifest` | light | `source`, `profile`, `scene_threshold`, `frame_budget`, `identity` | Markdown digest: summary line, scene event table, audio event table, audio-video offset warning, cache stage status |
 | `media_frames` | medium | `source`, `at` (list or `"scenes"`), `window`, `fps`, `count`, `tile`, `crop`, `labels`, `image_inline` (default off), `max_edge`, `identity` | Written PNG paths with timestamps; by default a single contact sheet, plus a note that `read` shows it. With `image_inline` the first 8 PNGs are attached as image content as well |
-| `media_ocr` | medium | `source`, `at`, `window`, `fps`, `count`, `crop`, `track`, `psm`, `lang`, `identity` | Text found on screen per timestamp, plus a change report when `track` is set |
+| `media_ocr` | medium | `source`, `at`, `window`, `fps`, `count`, `crop`, `track`, `psm`, `lang`, `identity` | Text found on screen per timestamp, plus a change report when `track` is set. `source` may be a standalone image file: classification is decode-first (probe video-stream presence plus an image-decode check), the image is decoded to PNG bytes and handed to the existing `ocr_png` path, and any explicitly-set timeline parameter (`at`, `window`, `fps`, `count`, `crop`, `track`) raises a `MediaError` naming the file — images have no timeline. |
+| `media_describe` | medium | `sources` (list of standalone image paths), `detail` (`brief` | `detailed` | `more_detailed`), `identity` | One per-image record (`description`, `engine`, `rung`, `degraded`, `elapsed_s`, `text_excerpt`, `detail`) plus a text summary and status block; `descriptions.json` artifact written under each source's cache entry. VLM engine (`vision/caption.py` via `vision.sh`, overridable with `MEDIA_VISION_BIN`) with GPU-first / CPU / deterministic rungs; corrupt images are skipped and never abort the batch. Batch default 8, hard cap 32. |
 | `media_transcript` | heavy | `source`, `model`, `num_speakers`, `language`, `device`, `queue`, `identity` | Transcript text, plus paths to SRT, VTT, JSON, Markdown |
 | `media_search` | light | `source`, `query`, `k`, `scope`, `identity` | Ranked moments: timestamp, source layer (transcript or OCR), snippet |
 | `media_cache` | light | `action` (`list`, `stats`, `clean`) | Entry table, environment and dependency status, eviction report |
 
 `media_cache` also carries the dependency self-check output, so no eighth
 tool is needed to report environment health.
+
+`media_ocr` on a standalone image routes decode-first: the probe's video-stream
+presence plus an image-decode check classify the source, the image is decoded
+to PNG bytes and handed to the existing `ocr_png` path, and no timeline is
+involved — any explicitly-set `at`, `window`, `fps`, `count`, `crop`, or
+`track` raises a `MediaError` naming the file ("images have no timeline").
+Defaults (`at="scenes"` etc.) are ignored for image sources. Output contract
+and artifact are unchanged from the video path.
+
+`media_describe(sources, detail, identity)` captions one or more standalone
+images through the `vision/` engine (GPU-first, then CPU, then the
+deterministic fallback rung marked `degraded`), writes one `descriptions.json`
+per source entry, skips corrupt images without aborting the batch, and caps
+the batch at 32 (default 8). `detail` selects the caption verbosity
+(`brief`/`detailed`/`more_detailed`, mapped per engine's native tiers).
 
 `source` accepts three forms, distinguished by shape rather than by a mode
 parameter:
