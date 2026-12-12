@@ -126,36 +126,71 @@ def test_value_flicker_fixture_is_found_by_real_ocr(tmp_path):
 
 
 def test_media_ocr_accepts_standalone_image(tmp_path, monkeypatch):
-    """A no-video source that decodes as an image is OCR'd as a single frame.
+    """A source that decodes as an image is OCR'd as a single frame.
 
-    The probe is faked to report no video stream (ffprobe gives real images a
-    video stream, which would send them down the frame pipeline instead); the
-    decode, the OCR, and the report rendering are all real.
+    ffprobe reports a VIDEO stream for a real PNG (png codec), so the source
+    would enter the video branch and die if routing trusted `has_video` alone.
+    Decode-first routing decodes the image first and OCRs it as one frame;
+    the decode, the OCR, and the report rendering are all real.
     """
     png = _text_png(tmp_path / "sample.png", "LANJUT 42")
-    monkeypatch.setattr(media, "probe", _no_video_probe)
 
     report = asyncio.run(server_mod.media_ocr(str(png)))
     assert "LANJUT" in report.upper()
 
 
-def test_media_ocr_image_rejects_timeline_params(tmp_path, monkeypatch):
+def test_media_ocr_image_rejects_timeline_params(tmp_path):
     """Explicit timeline params on a standalone image refuse with 'no timeline'."""
     png = _text_png(tmp_path / "sample.png", "LANJUT 42")
-    monkeypatch.setattr(media, "probe", _no_video_probe)
 
     with pytest.raises(ToolError, match="no timeline"):
         asyncio.run(server_mod.media_ocr(str(png), at=[1.0]))
 
 
 def test_media_ocr_corrupt_image_names_the_file(tmp_path, monkeypatch):
-    """A corrupt image raises a MediaError that names the file."""
+    """A corrupt image raises a MediaError that names the file.
+
+    Decode fails, so the existing video branch runs and its no-video-stream
+    error names the corrupt file.
+    """
     corrupt = tmp_path / "broken.png"
     corrupt.write_bytes(b"not an image")
     monkeypatch.setattr(media, "probe", _no_video_probe)
 
     with pytest.raises(ToolError, match="broken.png"):
         asyncio.run(server_mod.media_ocr(str(corrupt), at=None))
+
+
+def test_media_ocr_real_probe_png_routes_to_image_branch(tmp_path, monkeypatch):
+    """A real standalone image with the real ffprobe probe routes to the image branch.
+
+    ffprobe reports a VIDEO stream for a real PNG (png codec), so a source
+    routed on `has_video` alone would enter the video branch and die with a
+    timestamp error. Decode-first routing must still OCR it as one image frame.
+    """
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    png = _text_png(tmp_path / "sample.png", "LANJUT 42")
+
+    report = asyncio.run(server_mod.media_ocr(str(png)))
+
+    assert "LANJUT" in report.upper()
+    assert "a timestamp is required" not in report
+
+
+def test_media_ocr_image_at_none_raises_no_timeline(tmp_path, monkeypatch):
+    """`at=None` on a standalone image raises the "no timeline" MediaError.
+
+    The image decodes successfully, so the image branch runs and
+    `_refuse_image_timeline_params` rejects the explicit `at=None` before any
+    timeline handling can be attempted.
+    """
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    png = _text_png(tmp_path / "sample.png", "LANJUT 42")
+
+    with pytest.raises(ToolError, match="no timeline"):
+        asyncio.run(server_mod.media_ocr(str(png), at=None))
 
 
 # Helpers ----------------------------------------------------------------------

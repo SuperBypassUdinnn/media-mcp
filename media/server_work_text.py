@@ -121,15 +121,21 @@ def _ocr_work(
     result = _ensure_probe(entry, path, report)
     _record_entry(entry, resolved)
 
-    if not result.has_video:
-        # Standalone image: decode it once and OCR the whole image as a
-        # single frame. No timeline, no frame extraction, no timestamps.
-        png_bytes: bytes
-        try:
-            png_bytes = _decode_image_png_bytes(path)
-        except MediaError:
-            _require_video_stream(path, result, "no frame can be extracted for OCR")
-            raise AssertionError("_require_video_stream must not return here")
+    # Decode-first routing: classify by the probe's video-stream presence
+    # PLUS an image decode check. Real ffprobe reports a VIDEO stream for
+    # still images (PNG -> png codec, JPEG -> mjpeg), so `has_video` alone
+    # cannot gate the standalone-image branch. Try to decode the source as an
+    # image first; only a source that does not decode as an image falls
+    # through to the existing video pipeline, which is kept byte-for-byte.
+    png_bytes: bytes | None = None
+    try:
+        png_bytes = _decode_image_png_bytes(path)
+    except MediaError:
+        png_bytes = None
+
+    if png_bytes is not None:
+        # Standalone image: OCR the whole image as a single frame. No
+        # timeline, no frame extraction, no timestamps.
         _refuse_image_timeline_params(at, window, fps, count, crop, track, path)
         recognized = media.ocr_png(png_bytes, psm=psm_value, lang=language)
         results = [
