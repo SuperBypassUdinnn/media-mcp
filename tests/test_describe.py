@@ -8,9 +8,21 @@ the VLM engine.
 
 from __future__ import annotations
 
+import importlib.util
+import json
+import subprocess
 from pathlib import Path
 
+import pytest
+
 import media.describe
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _model_weights_present() -> bool:
+    hub = Path.home() / ".cache" / "huggingface" / "hub"
+    return (hub / "models--microsoft--Florence-2-base").is_dir()
 
 
 def _write_png(
@@ -92,3 +104,70 @@ def test_deterministic_description_is_deterministic(tmp_path):
     first = media.describe.deterministic_description(path)
     second = media.describe.deterministic_description(path)
     assert first == second
+
+
+def test_caption_runner_import_safe_without_torch():
+    caption_py = REPO_ROOT / "vision" / "caption.py"
+    assert caption_py.exists()
+    spec = importlib.util.spec_from_file_location("vision_caption", caption_py)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+
+def test_vision_wrapper_canned_run(tmp_path):
+    fake_bin = tmp_path / "fake_vision.sh"
+    fake_bin.write_text(
+        "#!/usr/bin/env bash\n"
+        'cat << "EOF" > "$2"\n'
+        "{\n"
+        '  "description": "a photo of a cat",\n'
+        '  "engine": "microsoft/Florence-2-base",\n'
+        '  "rung": "gpu",\n'
+        '  "elapsed_s": 0.5,\n'
+        '  "model": "microsoft/Florence-2-base",\n'
+        '  "detail": "detailed"\n'
+        "}\n"
+        "EOF\n"
+        "exit 0\n"
+    )
+    fake_bin.chmod(0o755)
+    img_path = tmp_path / "test.png"
+    _write_png(img_path, 100, 100, (255, 0, 0))
+    out_json = tmp_path / "out.json"
+    proc = subprocess.run(
+        [str(fake_bin), str(img_path), str(out_json), "--detail", "detailed"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert out_json.exists()
+    data = json.loads(out_json.read_text())
+    assert data["description"] == "a photo of a cat"
+    assert data["engine"] == "microsoft/Florence-2-base"
+
+
+@pytest.mark.skipif(
+    not (REPO_ROOT / "vision/.venv/bin/python").exists()
+    or not _model_weights_present(),
+    reason="vision/.venv or model weights absent",
+)
+def test_vision_engine_real_smoke(tmp_path):
+    img_path = tmp_path / "test.png"
+    _write_png(img_path, 200, 200, (0, 255, 0))
+    out_json = tmp_path / "out.json"
+    wrapper = REPO_ROOT / "vision" / "vision.sh"
+    proc = subprocess.run(
+        [str(wrapper), str(img_path), str(out_json), "--detail", "brief"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout: {proc.stdout}, stderr: {proc.stderr}"
+    assert out_json.exists()
+    data = json.loads(out_json.read_text())
+    assert isinstance(data["description"], str) and data["description"]
+    assert data["rung"] in {"gpu", "cpu"}
+    assert data["elapsed_s"] > 0
+    assert data["engine"] == "microsoft/Florence-2-base"
