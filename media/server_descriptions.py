@@ -70,6 +70,17 @@ _TOOL_DESCRIPTIONS = {
         "``FLAG: POOR`` line when the tier is ``poor``. Caches quality.json in the "
         "source's entry. Use it to pick which photos in a series are worth keeping."
     ),
+    "media_describe": (
+        "Describe every image in `sources` with a per-image record. Each image is "
+        "captioned by the vision/ engine (``vision/caption.py`` run through "
+        "``vision.sh``, overridable with ``MEDIA_VISION_BIN``) and cached as "
+        "``descriptions.json`` in the source's entry. When the engine is absent or "
+        "broken, the deterministic rung runs instead (marked degraded). Corrupt "
+        "images are skipped and named in the status block. `detail` is "
+        "``brief``/``detailed``/``more_detailed`` (default ``detailed``). The "
+        "batch is capped at ``DESCRIBE_BATCH_CAP``. Descriptions are generated "
+        "locally; no data leaves the machine."
+    ),
     "media_image_sort": (
         "Rank a list of images by a quality metric, with optional filtering. "
         "`sources` is a list of local paths or http/https media URLs. `by` picks "
