@@ -84,6 +84,14 @@ MAX_SOURCE_BYTES_DEFAULT = 4 * 1024**3
 MAX_SOURCE_SECONDS_DEFAULT = 14400.0
 VRAM_FLOOR_DEFAULT = 2800
 
+# ``media_describe``: batch cap, per-image timeout, and detail choices. Read
+# through the module so tests can monkeypatch ``DESCRIBE_BATCH_CAP``.
+DESCRIBE_BATCH_DEFAULT = 8
+DESCRIBE_BATCH_CAP = 32
+DESCRIBE_IMAGE_TIMEOUT_S = 300
+DESCRIBE_DETAIL_DEFAULT = "detailed"
+DESCRIBE_DETAIL_CHOICES = ("brief", "detailed", "more_detailed")
+
 # `profile` presets over the six pipeline stages. A profile is the only place
 # heavy work is implied; every other tool runs exactly what its parameters ask
 # for. Bridging `read`/`visual` caps into `full` is what "both capped" means.

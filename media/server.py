@@ -78,6 +78,7 @@ from media.server_work_audio import (
     _music_work,
 )
 from media.server_work_core import _frames_work, _manifest_work, _probe_work
+from media.server_work_describe import _describe_work
 from media.server_work_iqa import _motion_work, _quality_work, _sort_work
 from media.server_work_text import (
     _cache_work,
@@ -239,6 +240,27 @@ async def media_image_quality(
     )
 
 
+async def media_describe(
+    sources: list,
+    detail: str = "detailed",
+    identity: str = "sampled",
+) -> str:
+    """Describe every image in `sources` with per-image records.
+
+    Each source is captioned by the vision/ engine (``vision/caption.py`` via
+    ``vision.sh``, overridable with ``MEDIA_VISION_BIN``) and the result is
+    cached as ``descriptions.json`` in the source's entry. When the engine is
+    absent or broken, the deterministic rung runs instead (marked degraded).
+    Corrupt images are skipped. The batch is capped at
+    ``DESCRIBE_BATCH_CAP``.
+    """
+    return await _guarded(
+        lambda cancel: _describe_work(
+            load_settings(), sources, detail, identity, cancel
+        )
+    )
+
+
 async def media_image_sort(
     sources: list,
     by: str = "quality",
@@ -355,6 +377,7 @@ def build_server() -> MCPServer:
         media_transcript,
         media_search,
         media_image_quality,
+        media_describe,
         media_image_sort,
         media_motion,
         media_beats,
@@ -437,6 +460,7 @@ __all__ = [
     "media_avsync",
     "media_beats",
     "media_cache",
+    "media_describe",
     "media_frames",
     "media_image_quality",
     "media_image_sort",

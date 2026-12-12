@@ -8,6 +8,7 @@ the VLM engine.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import subprocess
@@ -16,6 +17,9 @@ from pathlib import Path
 import pytest
 
 import media.describe
+import media.server
+import media.server_config
+import media.server_work_describe
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -171,3 +175,163 @@ def test_vision_engine_real_smoke(tmp_path):
     assert data["rung"] in {"gpu", "cpu"}
     assert data["elapsed_s"] > 0
     assert data["engine"] == "microsoft/Florence-2-base"
+
+
+def _fake_vision_bin(
+    tmp_path,
+    description="a photo of a cat",
+    rung="gpu",
+    model="microsoft/Florence-2-base",
+    exit_code=0,
+    malformed=False,
+):
+    """Write a fake vision.sh that writes canned JSON to argv[2] and exits."""
+    if malformed:
+        payload = "{not valid json"
+    else:
+        payload = (
+            "{\n"
+            f'  "description": "{description}",\n'
+            f'  "engine": "microsoft/Florence-2-base",\n'
+            f'  "rung": "{rung}",\n'
+            '  "elapsed_s": 0.5,\n'
+            f'  "model": "{model}",\n'
+            '  "detail": "detailed"\n'
+            "}\n"
+        )
+    fake = tmp_path / "fake_vision.sh"
+    fake.write_text(
+        f"#!/usr/bin/env bash\ncat > \"$2\" <<'EOF'\n{payload}EOF\nexit {exit_code}\n"
+    )
+    fake.chmod(0o755)
+    return fake
+
+
+def test_media_describe_batch_via_fake_bin(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    monkeypatch.setenv("MEDIA_VISION_BIN", str(_fake_vision_bin(tmp_path)))
+
+    img1 = tmp_path / "a.png"
+    img2 = tmp_path / "b.png"
+    _write_png(img1, 100, 100, (255, 0, 0))
+    _write_png(img2, 100, 100, (0, 255, 0))
+
+    result = asyncio.run(media.server.media_describe([str(img1), str(img2)]))
+    assert result.startswith("# media_describe")
+    assert str(img1) in result and str(img2) in result
+    assert "Rung: gpu" in result
+    # One descriptions.json artifact per source.
+    descs = sorted(cache.rglob("descriptions.json"))
+    assert len(descs) == 2
+    for desc in descs:
+        payload = json.loads(desc.read_text())
+        assert payload["rung"] == "gpu"
+        assert payload["engine"].startswith("vision/caption.py (model ")
+        assert payload["key"]
+
+
+def test_media_describe_mixed_batch_skips_corrupt(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    monkeypatch.setenv("MEDIA_VISION_BIN", str(_fake_vision_bin(tmp_path)))
+
+    good = tmp_path / "good.png"
+    corrupt = tmp_path / "corrupt.png"
+    _write_png(good, 100, 100, (255, 0, 0))
+    corrupt.write_bytes(b"not an image")
+
+    result = asyncio.run(media.server.media_describe([str(good), str(corrupt)]))
+    # Tool succeeds even though one source is corrupt.
+    assert result.startswith("# media_describe")
+    assert str(good) in result
+    assert "skipped:" in result
+    assert str(corrupt) in result
+
+
+def test_media_describe_deterministic_rung_without_engine(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    monkeypatch.delenv("MEDIA_VISION_BIN", raising=False)
+    monkeypatch.setattr(
+        media.server_work_describe, "_VISION_WRAPPER", Path("/nonexistent")
+    )
+
+    img = tmp_path / "img.png"
+    _write_png(img, 100, 100, (255, 0, 0))
+
+    result = asyncio.run(media.server.media_describe([str(img)]))
+    assert result.startswith("# media_describe")
+    assert "Rung: deterministic" in result
+    assert "skipped:" in result  # degradation note
+    payload = json.loads(next(cache.rglob("descriptions.json")).read_text())
+    assert payload["rung"] == "deterministic"
+    assert payload["degraded"] is True
+
+
+def test_media_describe_broken_engine_falls_back(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    img = tmp_path / "img.png"
+    _write_png(img, 100, 100, (255, 0, 0))
+
+    # Malformed JSON, exit 0.
+    monkeypatch.setenv(
+        "MEDIA_VISION_BIN", str(_fake_vision_bin(tmp_path, exit_code=0, malformed=True))
+    )
+    result = asyncio.run(media.server.media_describe([str(img)]))
+    assert result.startswith("# media_describe")
+    payload = json.loads(next(cache.rglob("descriptions.json")).read_text())
+    assert payload["rung"] == "deterministic"
+
+    # Non-zero exit.
+    monkeypatch.setenv("MEDIA_VISION_BIN", str(_fake_vision_bin(tmp_path, exit_code=1)))
+    result = asyncio.run(media.server.media_describe([str(img)]))
+    assert result.startswith("# media_describe")
+    payload = json.loads(next(cache.rglob("descriptions.json")).read_text())
+    assert payload["rung"] == "deterministic"
+
+
+def test_media_describe_batch_cap_reported(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    monkeypatch.setattr(media.server_config, "DESCRIBE_BATCH_CAP", 2)
+    monkeypatch.setenv("MEDIA_VISION_BIN", str(_fake_vision_bin(tmp_path)))
+
+    img1 = tmp_path / "a.png"
+    img2 = tmp_path / "b.png"
+    img3 = tmp_path / "c.png"
+    _write_png(img1, 100, 100, (255, 0, 0))
+    _write_png(img2, 100, 100, (0, 255, 0))
+    _write_png(img3, 100, 100, (0, 0, 255))
+
+    result = asyncio.run(media.server.media_describe([str(img1), str(img2), str(img3)]))
+    assert "capped:" in result
+    assert "2" in result
+    descs = sorted(cache.rglob("descriptions.json"))
+    assert len(descs) == 2
+
+
+def test_media_describe_invalid_detail(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    img = tmp_path / "img.png"
+    _write_png(img, 100, 100, (255, 0, 0))
+    with pytest.raises(Exception) as excinfo:
+        asyncio.run(media.server.media_describe([str(img)], detail="verbose"))
+    assert "detail" in str(excinfo.value).lower()
+
+
+def test_media_describe_empty_sources(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
+    with pytest.raises(Exception) as excinfo:
+        asyncio.run(media.server.media_describe([]))
+    assert "sources" in str(excinfo.value).lower()

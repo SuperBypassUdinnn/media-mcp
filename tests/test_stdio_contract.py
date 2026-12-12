@@ -53,6 +53,7 @@ TOOL_NAMES = {
     "media_music",
     "media_avsync",
     "media_cache",
+    "media_describe",
 }
 
 
