@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 import media.describe
 import media.server
@@ -323,15 +324,13 @@ def test_media_describe_invalid_detail(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
     img = tmp_path / "img.png"
     _write_png(img, 100, 100, (255, 0, 0))
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(ToolError, match="detail"):
         asyncio.run(media.server.media_describe([str(img)], detail="verbose"))
-    assert "detail" in str(excinfo.value).lower()
 
 
 def test_media_describe_empty_sources(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     cache.mkdir()
     monkeypatch.setenv("MEDIA_CACHE_DIR", str(cache))
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(ToolError, match="sources"):
         asyncio.run(media.server.media_describe([]))
-    assert "sources" in str(excinfo.value).lower()
