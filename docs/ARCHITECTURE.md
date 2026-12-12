@@ -13,15 +13,16 @@ stdio (JSON-RPC) -> media/server.py (facade)
                       |-- server_cache.py       artifact cache + reuse keys
                       |-- server_descriptions.py tool metadata / descriptions
                       |-- server_pipeline.py    pipeline orchestration
-                      |-- server_work_*.py      tool work handlers (core/audio/iqa/text)
+                      |-- server_work_*.py      tool work handlers (core/audio/iqa/text/describe)
                       |-- media.py              public re-export facade
                       |-- proc.py               subprocess runner (CompletedProcess)
                       |-- probe.py / ocr.py / ingest.py / contracts.py
                       |-- frames.py + frames_crop.py    frame extraction + crops
                       |-- avsync.py / motion.py / rhythm.py / music*.py / vocal.py
-                      |-- iqa.py / artifacts*.py / events.py / candidates.py
+                      |-- iqa.py / describe.py / artifacts*.py / events.py / candidates.py
 rhythm/            standalone beat analysis CLI (librosa venv, rhythm/.venv)
 separators/        stem separation runners (roformer)
+vision/            image captioning runner (Florence-2, vision/.venv, torch stack)
 transcribe/        transcription pipeline (own optional .venv, torch stack)
 tests/             pytest suite incl. the stdio contract test
 ```

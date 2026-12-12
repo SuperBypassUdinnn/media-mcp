@@ -187,7 +187,7 @@ descriptions consume model context.
 | `media_manifest` | light | `source`, `profile`, `scene_threshold`, `frame_budget`, `identity` | Markdown digest: summary line, scene event table, audio event table, audio-video offset warning, cache stage status |
 | `media_frames` | medium | `source`, `at` (list or `"scenes"`), `window`, `fps`, `count`, `tile`, `crop`, `labels`, `image_inline` (default off), `max_edge`, `identity` | Written PNG paths with timestamps; by default a single contact sheet, plus a note that `read` shows it. With `image_inline` the first 8 PNGs are attached as image content as well |
 | `media_ocr` | medium | `source`, `at`, `window`, `fps`, `count`, `crop`, `track`, `psm`, `lang`, `identity` | Text found on screen per timestamp, plus a change report when `track` is set. `source` may be a standalone image file: classification is decode-first (probe video-stream presence plus an image-decode check), the image is decoded to PNG bytes and handed to the existing `ocr_png` path, and any explicitly-set timeline parameter (`at`, `window`, `fps`, `count`, `crop`, `track`) raises a `MediaError` naming the file — images have no timeline. |
-| `media_describe` | medium | `sources` (list of standalone image paths), `detail` (`brief` | `detailed` | `more_detailed`), `identity` | One per-image record (`description`, `engine`, `rung`, `degraded`, `elapsed_s`, `text_excerpt`, `detail`) plus a text summary and status block; `descriptions.json` artifact written under each source's cache entry. VLM engine (`vision/caption.py` via `vision.sh`, overridable with `MEDIA_VISION_BIN`) with GPU-first / CPU / deterministic rungs; corrupt images are skipped and never abort the batch. Batch default 8, hard cap 32. |
+| `media_describe` | medium | `sources` (list of standalone image paths), `detail` (`brief` | `detailed` | `more_detailed`), `identity` | One per-image record (`description`, `engine`, `rung`, `degraded`, `elapsed_s`, `text_excerpt`, `detail`) plus a text summary and status block; `descriptions.json` artifact written under each source's cache entry. VLM engine (`vision/caption.py` via `vision.sh`, overridable with `MEDIA_VISION_BIN`) with GPU-first / CPU / deterministic rungs; corrupt images are skipped and never abort the batch. Batch is caller-provided, hard cap 32. |
 | `media_transcript` | heavy | `source`, `model`, `num_speakers`, `language`, `device`, `queue`, `identity` | Transcript text, plus paths to SRT, VTT, JSON, Markdown |
 | `media_search` | light | `source`, `query`, `k`, `scope`, `identity` | Ranked moments: timestamp, source layer (transcript or OCR), snippet |
 | `media_cache` | light | `action` (`list`, `stats`, `clean`) | Entry table, environment and dependency status, eviction report |
@@ -207,7 +207,7 @@ and artifact are unchanged from the video path.
 images through the `vision/` engine (GPU-first, then CPU, then the
 deterministic fallback rung marked `degraded`), writes one `descriptions.json`
 per source entry, skips corrupt images without aborting the batch, and caps
-the batch at 32 (default 8). `detail` selects the caption verbosity
+the caller-provided batch at 32. `detail` selects the caption verbosity
 (`brief`/`detailed`/`more_detailed`, mapped per engine's native tiers).
 
 `source` accepts three forms, distinguished by shape rather than by a mode

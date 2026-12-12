@@ -84,9 +84,9 @@ MAX_SOURCE_BYTES_DEFAULT = 4 * 1024**3
 MAX_SOURCE_SECONDS_DEFAULT = 14400.0
 VRAM_FLOOR_DEFAULT = 2800
 
-# ``media_describe``: batch cap, per-image timeout, and detail choices. Read
-# through the module so tests can monkeypatch ``DESCRIBE_BATCH_CAP``.
-DESCRIBE_BATCH_DEFAULT = 8
+# ``media_describe``: batch cap, per-image timeout, and detail choices. The
+# batch is caller-provided (no default applies); read through the module so
+# tests can monkeypatch ``DESCRIBE_BATCH_CAP``.
 DESCRIBE_BATCH_CAP = 32
 DESCRIBE_IMAGE_TIMEOUT_S = 300
 DESCRIBE_DETAIL_DEFAULT = "detailed"
